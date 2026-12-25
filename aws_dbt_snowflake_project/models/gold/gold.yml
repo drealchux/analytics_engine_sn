@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: obt
+    description: One row per booking with current listing and host attributes.
+    columns:
+      - name: BOOKING_ID
+        data_tests:
+          - unique
+          - not_null
+  - name: fact
+    description: One row per booking with listing and host attributes as they were on the booking date.
+    columns:
+      - name: BOOKING_ID
+        data_tests:
+          - unique
+          - not_null

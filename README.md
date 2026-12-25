@@ -49,7 +49,7 @@ Snowflake (AIRBNB database)
 │
 └── GOLD schema             ← analytics-ready outputs
     ├── obt                 ← One Big Table (denormalized, all entities joined)
-    ├── fact                ← Fact table (joins obt with SCD2 dimensions)
+    ├── fact                ← Fact table (joins bookings with SCD2 dimensions)
     ├── dim_listings        ← SCD2 snapshot (created by dbt snapshot)
     ├── dim_hosts           ← SCD2 snapshot (created by dbt snapshot)
     └── dim_bookings        ← SCD2 snapshot (created by dbt snapshot)
@@ -114,6 +114,7 @@ aws_dbt_snowflake_project/
 │   ├── dim_hosts.yml
 │   └── dim_listings.yml
 ├── tests/
+│   ├── fact_reconciles_to_bookings.sql  # Fails if fact double counts or drops bookings
 │   └── source_tests.sql        # Warns when booking_amount < 200
 ├── dbt_project.yml
 └── profiles.yml
@@ -141,7 +142,7 @@ Thin ingestion layer. Each model is a `SELECT *` from its corresponding staging 
 
 **Schema:** `AIRBNB.SILVER` | **Materialization:** incremental (upsert via `unique_key`)
 
-Cleaning and enrichment layer. Each model reads from its bronze counterpart via `ref()` and applies column selection, renaming, type casting, and derived fields.
+Cleaning and enrichment layer. Bronze keeps every version it receives, so each silver model keeps only the latest row per key. Each model reads from its bronze counterpart via `ref()` and applies column selection, renaming, type casting, and derived fields.
 
 #### `silver_bookings`
 
@@ -203,15 +204,17 @@ A fully denormalized join of all three silver entities at booking grain. One row
 
 #### `fact` — Fact Table
 
-Joins `obt` with the SCD2 dimension tables (`dim_listings`, `dim_hosts`). Structured for time-accurate reporting — dimension attributes reflect their state at a point in time rather than their current state.
+Joins `silver_bookings` with the SCD2 dimension tables (`dim_listings`, `dim_hosts`). Each booking is matched to the listing and host versions that were valid on its `BOOKING_DATE`, so attributes reflect their state at the time of booking rather than their current state. A booking made before the first recorded version uses that first version.
+
+History starts when you first run the snapshots. Changes made before then, or several changes between two runs, can't be recovered.
 
 **Grain:** one row per `BOOKING_ID`
 
-**Dependencies:** `obt`, `dim_listings` (snapshot), `dim_hosts` (snapshot)
+**Dependencies:** `silver_bookings`, `dim_listings` (snapshot), `dim_hosts` (snapshot)
 
 **Use when:** you need historical accuracy, e.g. the listing price or host superhost status *at the time of booking*.
 
-> `fact` requires the dimension snapshots to exist in Snowflake. Run `dbt snapshot` before `dbt run --select fact`. See [Running the Project](#running-the-project).
+> `fact` requires the dimension snapshots to exist in Snowflake. `dbt build` handles this order for you. See [Running the Project](#running-the-project).
 
 ---
 
@@ -227,7 +230,7 @@ Snapshots capture slowly changing dimension history on listings, hosts, and book
 | `dim_hosts` | `silver_hosts` | `HOST_ID` | `CREATED_AT` |
 | `dim_bookings` | `silver_bookings` | `BOOKING_ID` | `CREATED_AT` |
 
-Snapshots are **not** built by `dbt run`. They must be run explicitly:
+Snapshots are **not** built by `dbt run`. `dbt build` includes them, or run them on their own:
 
 ```bash
 dbt snapshot
@@ -297,6 +300,12 @@ Trims whitespace and uppercases a column value.
 ---
 
 ## Tests
+
+**Model tests** (`models/silver/silver.yml`, `models/gold/gold.yml`): the key of every silver model, `obt` and `fact` must be unique and not null.
+
+**File:** `tests/fact_reconciles_to_bookings.sql`
+
+Fails if `fact` doesn't hold the same number of bookings and the same revenue as `silver_bookings`. This catches joins that double count or drop bookings.
 
 **File:** `tests/source_tests.sql`
 
@@ -400,27 +409,15 @@ dbt debug
 ### First-time full build
 
 ```bash
-# Step 1 — build all models (bronze → silver → gold)
-dbt run
-
-# Step 2 — build SCD2 dimension snapshots (creates DIM_LISTINGS, DIM_HOSTS, DIM_BOOKINGS)
-dbt snapshot
-
-# Step 3 — rebuild fact now that the dimension tables exist
-dbt run --select fact
-
-# Step 4 — run tests
-dbt test
+# Runs models, snapshots and tests in dependency order
+dbt build
 ```
 
 ### Day-to-day incremental refresh
 
 ```bash
-# Incrementally refresh bronze and silver, rebuild gold tables
-dbt run
-
-# Update snapshots with any changed dimension records
-dbt snapshot
+# Refresh bronze and silver, update the snapshots, rebuild gold and run the tests
+dbt build
 ```
 
 ### Selective builds
