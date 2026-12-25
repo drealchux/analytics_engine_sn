@@ -17,5 +17,5 @@ SELECT
     CREATED_AT
 FROM 
     {{ ref('bronze_bookings') }}
-
-    
+-- Bronze keeps every version it receives, so keep only the latest one per key.
+QUALIFY ROW_NUMBER() OVER (PARTITION BY BOOKING_ID ORDER BY CREATED_AT DESC) = 1

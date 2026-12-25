@@ -15,5 +15,5 @@ SELECT
     CREATED_AT
 FROM 
     {{ ref('bronze_listings') }}
-
-    
+-- Bronze keeps every version it receives, so keep only the latest one per key.
+QUALIFY ROW_NUMBER() OVER (PARTITION BY LISTING_ID ORDER BY CREATED_AT DESC) = 1

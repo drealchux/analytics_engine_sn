@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: silver_bookings
+    description: Latest version of each booking.
+    columns:
+      - name: BOOKING_ID
+        data_tests:
+          - unique
+          - not_null
+  - name: silver_listings
+    description: Latest version of each listing.
+    columns:
+      - name: LISTING_ID
+        data_tests:
+          - unique
+          - not_null
+  - name: silver_hosts
+    description: Latest version of each host.
+    columns:
+      - name: HOST_ID
+        data_tests:
+          - unique
+          - not_null

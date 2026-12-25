@@ -1,34 +1,45 @@
-{% set congigs = [
-    {
-        "table" : ref('obt'),
-        "columns" : "GOLD_obt.BOOKING_ID, GOLD_obt.LISTING_ID, GOLD_obt.HOST_ID,GOLD_obt.TOTAL_AMOUNT, GOLD_obt.SERVICE_FEE, GOLD_obt.CLEANING_FEE, GOLD_obt.ACCOMMODATES, GOLD_obt.BEDROOMS, GOLD_obt.BATHROOMS, GOLD_obt.PRICE_PER_NIGHT, GOLD_obt.RESPONSE_RATE",
-        "alias" : "GOLD_obt"
-    },
-    {
-        "table" : ref('dim_listings'),
-        "columns" : "",
-        "alias" : "DIM_listings",
-        "join_condition" : "GOLD_obt.listing_id = DIM_listings.listing_id"
-    },
-    {
-        "table" : ref('dim_hosts'),
-        "columns" : "",
-        "alias" : "DIM_hosts",
-        "join_condition" : "GOLD_obt.host_id = DIM_hosts.host_id"
-    }
-] %}
+-- Grain: one row per BOOKING_ID.
+-- Listing and host attributes are the versions that were valid on BOOKING_DATE.
+-- A booking made before the first recorded version uses that first version.
 
+WITH bookings AS (
+    SELECT * FROM {{ ref('silver_bookings') }}
+),
 
+listings AS (
+    SELECT
+        *,
+        ROW_NUMBER() OVER (PARTITION BY LISTING_ID ORDER BY DBT_VALID_FROM) AS VERSION_NUMBER
+    FROM {{ ref('dim_listings') }}
+),
 
-SELECT 
-        {{ congigs[0]['columns'] }}
+hosts AS (
+    SELECT
+        *,
+        ROW_NUMBER() OVER (PARTITION BY HOST_ID ORDER BY DBT_VALID_FROM) AS VERSION_NUMBER
+    FROM {{ ref('dim_hosts') }}
+)
 
-FROM
-    {% for config in congigs %}
-    {% if loop.first %}
-      {{ config['table'] }} AS {{ config['alias'] }}
-    {% else %}
-        LEFT JOIN {{ config['table'] }} AS {{ config['alias'] }}
-        ON {{ config['join_condition'] }}
-        {% endif %}
-        {% endfor %}
+SELECT
+    bookings.BOOKING_ID,
+    bookings.LISTING_ID,
+    listings.HOST_ID,
+    bookings.BOOKING_DATE,
+    bookings.TOTAL_AMOUNT,
+    bookings.SERVICE_FEE,
+    bookings.CLEANING_FEE,
+    listings.ACCOMMODATES,
+    listings.BEDROOMS,
+    listings.BATHROOMS,
+    listings.PRICE_PER_NIGHT,
+    hosts.IS_SUPERHOST,
+    hosts.RESPONSE_RATE
+FROM bookings
+LEFT JOIN listings
+    ON bookings.LISTING_ID = listings.LISTING_ID
+    AND (bookings.BOOKING_DATE >= listings.DBT_VALID_FROM OR listings.VERSION_NUMBER = 1)
+    AND bookings.BOOKING_DATE < COALESCE(listings.DBT_VALID_TO, TO_DATE('9999-12-31'))
+LEFT JOIN hosts
+    ON listings.HOST_ID = hosts.HOST_ID
+    AND (bookings.BOOKING_DATE >= hosts.DBT_VALID_FROM OR hosts.VERSION_NUMBER = 1)
+    AND bookings.BOOKING_DATE < COALESCE(hosts.DBT_VALID_TO, TO_DATE('9999-12-31'))

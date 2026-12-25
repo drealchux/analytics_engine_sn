@@ -15,3 +15,5 @@ SELECT
     CREATED_AT AS CREATED_AT
 FROM 
     {{ ref('bronze_hosts') }}
+-- Bronze keeps every version it receives, so keep only the latest one per key.
+QUALIFY ROW_NUMBER() OVER (PARTITION BY HOST_ID ORDER BY CREATED_AT DESC) = 1
